@@ -1,0 +1,6 @@
+{
+  "name": "Secarik",
+  "description": "Website surat personal berkode akses unik dengan cuplikan musik YouTube dan Wall of Memories 3D bergaya papan pengumuman.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

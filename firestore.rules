@@ -1,0 +1,226 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidLetterCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 24 && code.matches('^[A-Z0-9][A-Z0-9_\\-]{3,23}$');
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'mnurfauzan.work@gmail.com'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function isValidLetter(data, code) {
+      return data.keys().hasAll([
+          'code',
+          'recipientName',
+          'title',
+          'body',
+          'signOff',
+          'dateLabel',
+          'paperTheme',
+          'musicYoutubeId',
+          'musicTitle',
+          'musicStartSec',
+          'musicEndSec',
+          'ownerUid',
+          'openedCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code',
+          'recipientName',
+          'title',
+          'body',
+          'signOff',
+          'dateLabel',
+          'paperTheme',
+          'musicYoutubeId',
+          'musicTitle',
+          'musicStartSec',
+          'musicEndSec',
+          'ownerUid',
+          'openedCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.code is string && data.code == code && isValidLetterCode(data.code)
+        && data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 80
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 4000
+        && data.signOff is string && data.signOff.size() >= 1 && data.signOff.size() <= 100
+        && data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 50
+        && data.paperTheme in ['ivory', 'warm', 'mist']
+        && data.musicYoutubeId is string
+        && (data.musicYoutubeId == '' || (data.musicYoutubeId.size() == 11 && data.musicYoutubeId.matches('^[a-zA-Z0-9_\\-]{11}$')))
+        && data.musicTitle is string && data.musicTitle.size() <= 120
+        && data.musicStartSec is number && data.musicStartSec >= 0 && data.musicStartSec <= 36000
+        && data.musicEndSec is number && data.musicEndSec >= 0 && data.musicEndSec <= 36000
+        && (data.musicEndSec == 0 || data.musicEndSec > data.musicStartSec)
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.openedCount is int && data.openedCount >= 0 && data.openedCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemory(data) {
+      return data.keys().hasAll([
+          'message',
+          'senderName',
+          'noteStyle',
+          'pinStyle',
+          'rotationDeg',
+          'hasPhoto',
+          'photoId',
+          'photoCaption',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'message',
+          'senderName',
+          'noteStyle',
+          'pinStyle',
+          'rotationDeg',
+          'hasPhoto',
+          'photoId',
+          'photoCaption',
+          'createdAt'
+        ])
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 400
+        && data.senderName is string && data.senderName.size() <= 40
+        && data.noteStyle in ['ivory', 'butter', 'sage', 'slate']
+        && data.pinStyle in ['pin', 'tape']
+        && data.rotationDeg is number && data.rotationDeg >= -8 && data.rotationDeg <= 8
+        && data.hasPhoto is bool
+        && data.photoId is string && data.photoId.size() <= 128
+        && (
+          (!data.hasPhoto && data.photoId == '')
+          || (data.hasPhoto && isValidId(data.photoId))
+        )
+        && data.photoCaption is string && data.photoCaption.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMemoryPhoto(data) {
+      return data.keys().hasAll(['dataUrl', 'width', 'height', 'createdAt'])
+        && data.keys().hasOnly(['dataUrl', 'width', 'height', 'createdAt'])
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 50
+        && data.dataUrl.size() <= 350000
+        && data.dataUrl.split(',')[0] in [
+          'data:image/jpeg;base64',
+          'data:image/webp;base64',
+          'data:image/png;base64'
+        ]
+        && data.width is int && data.width >= 50 && data.width <= 1200
+        && data.height is int && data.height >= 50 && data.height <= 1200
+        && data.createdAt is timestamp;
+    }
+
+    // Letters: exact-match get allowed for recipients holding a code; list/write restricted to verified admin.
+    match /letters/{code} {
+      allow get: if isValidLetterCode(code);
+      allow list: if isAdmin() && resource.data.code is string;
+      allow create: if isAdmin()
+        && isValidLetterCode(code)
+        && isValidLetter(incoming(), code)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().openedCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidLetterCode(code)
+        && isValidLetter(incoming(), code)
+        && incoming().code == existing().code
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'recipientName',
+            'title',
+            'body',
+            'signOff',
+            'dateLabel',
+            'paperTheme',
+            'musicYoutubeId',
+            'musicTitle',
+            'musicStartSec',
+            'musicEndSec',
+            'updatedAt'
+          ]))
+          || (incoming().diff(existing()).affectedKeys().hasOnly(['openedCount', 'updatedAt'])
+            && incoming().openedCount == existing().openedCount + 1)
+        );
+      allow delete: if isAdmin() && isValidLetterCode(code);
+    }
+
+    // Wall of Memories: public read & validated public pin creation; moderation restricted to admin.
+    match /memories/{memoryId} {
+      allow get: if isValidId(memoryId);
+      allow list: if resource.data.hasPhoto is bool && resource.data.message is string;
+      allow create: if isValidId(memoryId)
+        && isValidMemory(incoming())
+        && incoming().createdAt == request.time
+        && (
+          !incoming().hasPhoto
+          || existsAfter(/databases/$(database)/documents/memoryPhotos/$(incoming().photoId))
+        );
+      allow update: if isAdmin()
+        && isValidId(memoryId)
+        && isValidMemory(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'message',
+          'senderName',
+          'noteStyle',
+          'pinStyle',
+          'photoCaption'
+        ]);
+      allow delete: if isAdmin() && isValidId(memoryId);
+    }
+
+    // Compressed Polaroid images stored separately to keep board queries fast.
+    match /memoryPhotos/{photoId} {
+      allow get: if isValidId(photoId);
+      allow list: if false;
+      allow create: if isValidId(photoId)
+        && isValidMemoryPhoto(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(photoId);
+    }
+
+    // Admin allowlist (read-only to self).
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+  }
+}
